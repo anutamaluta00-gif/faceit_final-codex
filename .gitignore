@@ -1,0 +1,13 @@
+.env
+pimpa.env
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+venv/
+env/
+data.json
+*.db
+*.sqlite
+.DS_Store
