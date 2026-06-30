@@ -38,18 +38,38 @@ class FaceitAPI:
             return None
 
     async def get_player(self, nickname: str) -> dict | None:
-        url = f"{FACEIT_DATA}/players"
-        data = await self._get(url, params={"nickname": nickname, "game": "cs2"})
-        if not data:
-            data = await self._get(url, params={"nickname": nickname})
-        if not data:
-            return None
+        # Сначала пробуем search endpoint
+        search_url = f"{FACEIT_DATA}/search/players"
+        search_data = await self._get(search_url, params={"nickname": nickname, "limit": 1})
 
-        player_id = data.get("player_id")
+        player_id = None
+
+        if search_data and search_data.get("items"):
+            # Берем первый результат поиска
+            player_id = search_data["items"][0].get("player_id")
+
+        if not player_id:
+            # Запасной вариант - старый endpoint
+            url = f"{FACEIT_DATA}/players"
+            data = await self._get(url, params={"nickname": nickname})
+            if not data:
+                return None
+            player_id = data.get("player_id")
+
         if not player_id:
             return None
 
+        # Получаем полную информацию об игроке по ID
+        player_url = f"{FACEIT_DATA}/players/{player_id}"
+        data = await self._get(player_url)
+        if not data:
+            return None
+
         games = data.get("games", {})
+        # Если games это список, конвертируем в словарь
+        if isinstance(games, list):
+            games = {g.get("name", ""): g for g in games if isinstance(g, dict)}
+
         game_data = games.get("cs2") or games.get("csgo") or {}
 
         return {
@@ -63,15 +83,26 @@ class FaceitAPI:
         }
 
     async def get_player_active_match(self, player_id: str) -> dict | None:
-        """Проверяет активный матч через прямой endpoint."""
-        # Правильный способ: смотрим на текущий матч игрока
+        """Проверяет активный матч игрока."""
+        # Сначала проверяем через основной endpoint игрока
         url = f"{FACEIT_DATA}/players/{player_id}"
         data = await self._get(url)
-        if not data:
-            return None
+        if data:
+            # Проверяем есть ли активный матч в games -> cs2
+            games = data.get("games", {})
+            for game in ("cs2", "csgo"):
+                game_data = games.get(game, {})
+                # Некоторые версии API возвращают match_id текущего матча здесь
+                current_match_id = game_data.get("current_match_id")
+                if current_match_id:
+                    match_data = await self._get(f"{FACEIT_DATA}/matches/{current_match_id}")
+                    if match_data:
+                        status = match_data.get("status", "").upper()
+                        if status in ("ONGOING", "READY", "CONFIGURING", "VOTING", "MANUAL_RESULT", "CHECK_IN"):
+                            match_data["match_id"] = current_match_id
+                            return match_data
 
-        # Если есть активный матч — он будет в поле games -> cs2 -> current_match
-        # Запасной вариант: смотрим историю и берём самый свежий с нужным статусом
+        # Запасной вариант: проверяем через историю матчей
         for game in ("cs2", "csgo"):
             hist_url = f"{FACEIT_DATA}/players/{player_id}/history"
             hist = await self._get(hist_url, params={"game": game, "limit": 1})

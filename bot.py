@@ -45,7 +45,7 @@ MAIN_KEYBOARD = ReplyKeyboardMarkup(
     [
         ["🎮 Match", "📊 Stats"],
         ["🗺 Карты", "📋 Список"],
-        ["🔄 Обновить", "👥 Друзья"]
+        ["🔄 Обновить"]
     ],
     resize_keyboard=True,
     one_time_keyboard=False,
@@ -90,8 +90,7 @@ def calculate_score(player: dict) -> float:
         sf(player.get("elo", 0)) * 0.4 +
         sf(stats.get("Average K/D Ratio")) * 200 +
         sf(stats.get("Win Rate %")) * 3 +
-        sf(stats.get("Average Headshots %")) * 1.5 +
-        sf(stats.get("Average K/R Ratio")) * 100
+        sf(stats.get("Average Headshots %")) * 1.5
     )
     return round(score, 1)
 
@@ -104,13 +103,12 @@ def format_player_stats(player: dict) -> str:
     elo     = player.get("elo", 0)
     emoji   = get_level_emoji(level)
     kd      = sf(stats.get("Average K/D Ratio"))
-    kr      = sf(stats.get("Average K/R Ratio"))
     wr      = sf(stats.get("Win Rate %"))
     hs      = sf(stats.get("Average Headshots %"))
     matches = stats.get("Matches", "0")
     return (
         f"{emoji} *{player['nickname']}* — Lvl {level} ({elo} ELO)\n"
-        f"  🎯 K/D: `{kd:.2f}` | K/R: `{kr:.2f}`\n"
+        f"  🎯 K/D: `{kd:.2f}`\n"
         f"  💀 HS: `{hs:.0f}%` | WR: `{wr:.0f}%`\n"
         f"  🎮 Матчей: `{matches}`"
     )
@@ -119,7 +117,6 @@ def format_player_stats(player: dict) -> str:
 def format_period_stats(player: dict, period: str) -> str:
     stats     = player.get("stats", {})
     kd        = sf(stats.get("Average K/D Ratio"))
-    kr        = sf(stats.get("Average K/R Ratio"))
     wr        = sf(stats.get("Win Rate %"))
     hs        = sf(stats.get("Average Headshots %"))
     matches   = int(sf(stats.get("Matches", 0)))
@@ -132,7 +129,7 @@ def format_period_stats(player: dict, period: str) -> str:
         f"Lvl {player.get('level','?')} | {player.get('elo','?')} ELO\n\n"
         f"🎮 Матчей: `{matches}`\n"
         f"🏆 WR: `{wr:.0f}%`\n"
-        f"🎯 K/D: `{kd:.2f}` | K/R: `{kr:.2f}`\n"
+        f"🎯 K/D: `{kd:.2f}`\n"
         f"💀 HS: `{hs:.0f}%`"
     )
     if period != "all":
@@ -148,7 +145,6 @@ def format_period_stats(player: dict, period: str) -> str:
 def format_last5_stats(player: dict) -> str:
     stats     = player.get("stats", {})
     kd        = sf(stats.get("Average K/D Ratio"))
-    kr        = sf(stats.get("Average K/R Ratio"))
     wr        = sf(stats.get("Win Rate %"))
     hs        = sf(stats.get("Average Headshots %"))
     matches   = int(sf(stats.get("Matches", 0)))
@@ -160,7 +156,7 @@ def format_last5_stats(player: dict) -> str:
         f"🕐 *{player['nickname']}* — *последние {matches} матчей*\n"
         f"Lvl {player.get('level','?')} | {player.get('elo','?')} ELO\n\n"
         f"🏆 WR: `{wr:.0f}%`\n"
-        f"🎯 K/D: `{kd:.2f}` | K/R: `{kr:.2f}`\n"
+        f"🎯 K/D: `{kd:.2f}`\n"
         f"💀 HS: `{hs:.0f}%`\n"
         f"🔫 Kills: `{kills}` | Deaths: `{deaths}`"
     )
@@ -452,7 +448,6 @@ def build_two_players_compare(p1: dict, p2: dict) -> str:
     )
     text += cmp_line("ELO", p1.get("elo", 0), p2.get("elo", 0), ".0f")
     text += cmp_line("K/D", s1.get("Average K/D Ratio", 0), s2.get("Average K/D Ratio", 0))
-    text += cmp_line("K/R", s1.get("Average K/R Ratio", 0), s2.get("Average K/R Ratio", 0))
     text += cmp_line("HS%", s1.get("Average Headshots %", 0), s2.get("Average Headshots %", 0), ".0f")
     text += cmp_line("WR%", s1.get("Win Rate %", 0), s2.get("Win Rate %", 0), ".0f")
     text += f"\n🏆 Лучше по общему счёту: *{winner}*"
@@ -501,104 +496,13 @@ async def auto_refresh_job(context: ContextTypes.DEFAULT_TYPE):
                 logger.error(f"Failed to notify {chat_id}: {e}")
 
 
-# ─── Отслеживание друзей (каждые 3 минуты) ────────────────
-
-async def friends_status_job(context: ContextTypes.DEFAULT_TYPE):
-    all_chats = storage.get_all_chats()
-    for chat_id in all_chats:
-        friends = storage.get_friends(chat_id)
-        if not friends:
-            continue
-
-        for friend in friends:
-            try:
-                active_match = await faceit.get_player_active_match(friend["player_id"])
-                current_status = "in_match" if active_match else "offline"
-                old_status = friend.get("status", "offline")
-
-                if current_status == old_status:
-                    await asyncio.sleep(0.3)
-                    continue
-
-                match_id = active_match.get("match_id") if active_match else None
-                storage.update_friend_match(chat_id, friend["player_id"], current_status, match_id)
-
-                # Не отправляем уведомление если выключено для этого друга
-                if not friend.get("notifications", True):
-                    await asyncio.sleep(0.3)
-                    continue
-
-                if current_status == "in_match":
-                    # Определяем карту если уже проголосовали
-                    voted_map = ""
-                    voting = active_match.get("voting", {})
-                    if voting:
-                        picked = voting.get("map", {}).get("pick", [])
-                        if picked:
-                            voted_map = f"\n🗺 Карта: *{MAP_NAMES.get(picked[-1], picked[-1])}*"
-
-                    status_label = active_match.get("status", "").upper()
-                    phase = {
-                        "CONFIGURING": "настройка лобби",
-                        "VOTING":      "голосование за карту",
-                        "READY":       "все готовы",
-                        "CHECK_IN":    "чек-ин",
-                        "ONGOING":     "идёт игра",
-                    }.get(status_label, "матч найден")
-
-                    match_url = f"https://www.faceit.com/en/cs2/room/{match_id}"
-                    text = (
-                        f"🟢 *{friend['nickname']}* вошёл в матч!\n"
-                        f"📍 Фаза: {phase}{voted_map}\n\n"
-                        f"🔗 [Смотреть матч]({match_url})"
-                    )
-
-                elif current_status == "offline":
-                    # Матч закончился — пробуем получить результат
-                    last_mid = friend.get("last_match_id")
-                    result_text = ""
-                    if last_mid:
-                        try:
-                            ms = await faceit.get_match_stats(last_mid)
-                            ps = faceit._find_player_match_stats(ms, friend["player_id"])
-                            if ps:
-                                won  = str(ps.get("Result", "0")).lower() in ("1", "win", "won", "true")
-                                k    = int(faceit._to_float(ps.get("Kills", 0)))
-                                d    = int(faceit._to_float(ps.get("Deaths", 0)))
-                                hs   = int(faceit._to_float(ps.get("Headshots", 0)))
-                                kd   = round(k / d, 2) if d > 0 else float(k)
-                                rs   = ps.get("_round_stats", {})
-                                score = rs.get("Score", "")
-                                map_n = MAP_NAMES.get(rs.get("Map", ""), rs.get("Map", ""))
-                                outcome = "✅ Победа" if won else "❌ Поражение"
-                                result_text = (
-                                    f"\n\n{outcome} · {map_n} `{score}`"
-                                    f"\nK/D: `{k}/{d}` ({kd:.2f}) HS: `{hs}`"
-                                )
-                        except Exception as e:
-                            logger.error(f"Result fetch error: {e}")
-
-                    text = f"🔴 *{friend['nickname']}* закончил матч{result_text}"
-
-                await context.bot.send_message(
-                    chat_id=int(chat_id),
-                    text=text,
-                    parse_mode="Markdown",
-                    disable_web_page_preview=True
-                )
-                await asyncio.sleep(0.3)
-
-            except Exception as e:
-                logger.error(f"Friend status check error for {friend.get('nickname')}: {e}")
-
-
 # ─── Handlers ──────────────────────────────────────────────
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.pop("waiting", None)
     text = (
         "👋 *FACEIT Stats Bot*\n\n"
-        "Сравниваю статистику CS2 игроков на FACEIT и слежу за друзьями!\n\n"
+        "Сравниваю статистику CS2 игроков на FACEIT!\n\n"
         "📌 *Основные команды:*\n"
         "/add `<ник или ссылка>` — добавить игрока в статистику\n"
         "/list — список игроков\n"
@@ -607,12 +511,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/maps — винрейт по картам\n"
         "/match `<ссылка>` — анализ матча FACEIT\n"
         "/refresh — обновить статистику\n"
-        "/remove `<ник>` — удалить из статистики\n\n"
-        "👥 *Команды для друзей:*\n"
-        "/addfriend `<ник>` — добавить друга\n"
-        "/friends — список друзей\n"
-        "/removefriend `<ник>` — удалить друга\n\n"
-        "🔔 Бот присылает уведомление, когда друг начинает матч (проверка каждые 3 минуты)."
+        "/remove `<ник>` — удалить из статистики"
     )
     await update.message.reply_text(text, parse_mode="Markdown", reply_markup=MAIN_KEYBOARD)
 
@@ -652,96 +551,6 @@ async def add_player(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await msg.edit_text(text, parse_mode="Markdown")
 
 
-async def add_friend(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat_id = str(update.effective_chat.id)
-    if not context.args:
-        await update.message.reply_text("❌ Укажи ник!\nПример: `/addfriend s1mple`", parse_mode="Markdown")
-        return
-
-    raw = context.args[0]
-    nickname = normalize_nickname(raw)
-    msg = await update.message.reply_text(f"🔍 Ищу *{nickname}*...", parse_mode="Markdown")
-
-    player_data = await faceit.get_player(nickname)
-    if not player_data:
-        await msg.edit_text(f"❌ Игрок *{nickname}* не найден на FACEIT.", parse_mode="Markdown")
-        return
-
-    friend_data = {
-        "player_id": player_data["player_id"],
-        "nickname": player_data["nickname"],
-        "status": "offline"
-    }
-    storage.add_friend(chat_id, friend_data)
-    await msg.edit_text(f"✅ *{nickname}* добавлен в друзья!\nТеперь ты будешь получать уведомления, когда он зайдёт в матч.", parse_mode="Markdown")
-
-
-def build_friends_keyboard(friends: list) -> InlineKeyboardMarkup:
-    rows = []
-    for f in friends:
-        notif_on = f.get("notifications", True)
-        notif_icon = "🔔" if notif_on else "🔕"
-        notif_label = f"{notif_icon} {f['nickname']}"
-        rows.append([
-            InlineKeyboardButton(notif_label, callback_data=f"friend_notif:{f['player_id']}")
-        ])
-    rows.append([InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu")])
-    return InlineKeyboardMarkup(rows)
-
-
-async def list_friends(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat_id = str(update.effective_chat.id)
-    friends = storage.get_friends(chat_id)
-    if not friends:
-        await update.message.reply_text("📭 Список друзей пуст. `/addfriend <ник>`", parse_mode="Markdown")
-        return
-
-    text = "👥 *Список друзей:*\n\n"
-    for f in friends:
-        status = f.get("status", "offline")
-        last_seen = f.get("last_seen")
-        notif_on = f.get("notifications", True)
-        notif_icon = "🔔" if notif_on else "🔕"
-
-        if status == "in_match":
-            status_line = "🟢 В матче"
-            last_mid = f.get("last_match_id")
-            if last_mid:
-                status_line += f" · [смотреть](https://www.faceit.com/en/cs2/room/{last_mid})"
-        else:
-            status_line = "⚫️ Не в матче"
-            if last_seen:
-                try:
-                    dt = datetime.fromisoformat(last_seen)
-                    diff = int((datetime.now() - dt).total_seconds() / 60)
-                    if diff < 60:
-                        ago = f"{diff} мин. назад"
-                    elif diff < 1440:
-                        ago = f"{diff // 60} ч. назад"
-                    else:
-                        ago = f"{diff // 1440} д. назад"
-                    status_line += f" · последний раз в матче {ago}"
-                except Exception:
-                    pass
-
-        text += f"{notif_icon} *{f['nickname']}* — {status_line}\n"
-
-    text += "\n_Нажми на имя друга чтобы включить/выключить уведомления_"
-    await update.message.reply_text(text, parse_mode="Markdown",
-                                    disable_web_page_preview=True,
-                                    reply_markup=build_friends_keyboard(friends))
-
-
-async def remove_friend(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat_id = str(update.effective_chat.id)
-    if not context.args:
-        await update.message.reply_text("❌ Укажи ник!\nПример: `/removefriend s1mple`", parse_mode="Markdown")
-        return
-    nickname = context.args[0]
-    if storage.remove_friend(chat_id, nickname):
-        await update.message.reply_text(f"🗑 *{nickname}* удалён из друзей.", parse_mode="Markdown")
-    else:
-        await update.message.reply_text(f"❌ *{nickname}* не найден в друзьях.", parse_mode="Markdown")
 
 
 async def list_players(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -761,7 +570,9 @@ async def list_players(update: Update, context: ContextTypes.DEFAULT_TYPE):
             InlineKeyboardButton("📊 Сравнить", callback_data="compare_all"),
             InlineKeyboardButton("🗺 Карты",    callback_data="maps_all"),
         ],
-        [InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu")],
+        [
+            InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu")
+        ],
     ]
     await update.message.reply_text(text, parse_mode="Markdown",
                                     reply_markup=InlineKeyboardMarkup(kb))
@@ -837,7 +648,9 @@ async def compare_players(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 f"❌ Не нашёл на FACEIT: *{', '.join(missing)}*", parse_mode="Markdown"
             )
             return
-        _kb = [[InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu")]]
+        _kb = [[
+            InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu")
+        ]]
         await msg.edit_text(build_two_players_compare(p1, p2), parse_mode="Markdown",
                             reply_markup=InlineKeyboardMarkup(_kb))
         return
@@ -874,14 +687,15 @@ async def compare_players(update: Update, context: ContextTypes.DEFAULT_TYPE):
         text += f"📈 *{p1['nickname']}* vs *{p2['nickname']}*\n"
         text += f"ELO: {cmp(p1.get('elo',0), p2.get('elo',0), '.0f')}\n"
         text += f"K/D: {cmp(s1.get('Average K/D Ratio',0), s2.get('Average K/D Ratio',0))}\n"
-        text += f"K/R: {cmp(s1.get('Average K/R Ratio',0), s2.get('Average K/R Ratio',0))}\n"
         text += f"HS%: {cmp(s1.get('Average Headshots %',0), s2.get('Average Headshots %',0), '.0f')}\n"
         text += f"WR%: {cmp(s1.get('Win Rate %',0), s2.get('Win Rate %',0), '.0f')}\n"
 
     updated = storage.get_last_update(chat_id)
     if updated:
         text += f"\n_Обновлено: {updated}_"
-    kb = [[InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu")]]
+    kb = [[
+        InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu")
+    ]]
     await msg.edit_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
 
 
@@ -892,7 +706,9 @@ async def maps_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("📭 Нет игроков. `/add <ник>`", parse_mode="Markdown")
         return
     msg = await update.message.reply_text("🗺 Загружаю карты...", parse_mode="Markdown")
-    kb = [[InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu")]]
+    kb = [[
+        InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu")
+    ]]
     await msg.edit_text(build_maps_text(players), parse_mode="Markdown",
                         reply_markup=InlineKeyboardMarkup(kb))
 
@@ -1035,7 +851,12 @@ async def match_analysis(update: Update, context: ContextTypes.DEFAULT_TYPE):
     row = [InlineKeyboardButton("🗺 Карты", callback_data=f"match_maps:{match_id}")]
     if ingame_text:
         row.append(InlineKeyboardButton("🎮 Статистика матча", callback_data=f"match_ingame:{match_id}"))
-    kb = InlineKeyboardMarkup([row, [InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu")]])
+    kb = InlineKeyboardMarkup([
+        row,
+        [
+            InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu")
+        ]
+    ])
 
     await msg.edit_text(compare_text, parse_mode="Markdown", reply_markup=kb)
 
@@ -1064,19 +885,26 @@ async def handle_text_buttons(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     # ── Обычные кнопки ──
-    if text == "🎮 Match":
+    if text == "🔙 Назад":
+        context.user_data.pop("waiting", None)
+        await update.message.reply_text("👇 Главное меню:", reply_markup=MAIN_KEYBOARD)
+    elif text == "🎮 Match":
         context.user_data["waiting"] = "match_url"
+        cancel_kb = ReplyKeyboardMarkup([["🔙 Назад"]], resize_keyboard=True, one_time_keyboard=True)
         await update.message.reply_text(
             "🎮 Отправь ссылку на матч FACEIT:\n"
             "Пример: `https://www.faceit.com/en/cs2/room/...`",
-            parse_mode="Markdown"
+            parse_mode="Markdown",
+            reply_markup=cancel_kb
         )
     elif text == "📊 Stats":
         context.user_data["waiting"] = "stats_nick"
+        cancel_kb = ReplyKeyboardMarkup([["🔙 Назад"]], resize_keyboard=True, one_time_keyboard=True)
         await update.message.reply_text(
             "📊 Отправь ник или ссылку на профиль FACEIT:\n"
             "Пример: `s1mple` или `https://www.faceit.com/en/players/s1mple`",
-            parse_mode="Markdown"
+            parse_mode="Markdown",
+            reply_markup=cancel_kb
         )
     elif text == "🗺 Карты":
         await maps_stats(update, context)
@@ -1084,8 +912,6 @@ async def handle_text_buttons(update: Update, context: ContextTypes.DEFAULT_TYPE
         await refresh_all(update, context)
     elif text == "📋 Список":
         await list_players(update, context)
-    elif text == "👥 Друзья":
-        await list_friends(update, context)
     else:
         # Неизвестный текст — сбрасываем состояние если было
         context.user_data.pop("waiting", None)
@@ -1098,52 +924,6 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await query.answer()
     chat_id = str(query.message.chat.id)
     players = storage.get_players(chat_id)
-
-    if query.data.startswith("friend_notif:"):
-        player_id = query.data.split(":", 1)[1]
-        new_state = storage.toggle_friend_notifications(chat_id, player_id)
-        state_text = "включены 🔔" if new_state else "выключены 🔕"
-        friends = storage.get_friends(chat_id)
-        friend = next((f for f in friends if f.get("player_id") == player_id), None)
-        nick = friend["nickname"] if friend else player_id
-
-        # Перестроим текст и клавиатуру
-        text = "👥 *Список друзей:*\n\n"
-        for f in friends:
-            status = f.get("status", "offline")
-            last_seen = f.get("last_seen")
-            notif_on = f.get("notifications", True)
-            notif_icon = "🔔" if notif_on else "🔕"
-
-            if status == "in_match":
-                status_line = "🟢 В матче"
-                last_mid = f.get("last_match_id")
-                if last_mid:
-                    status_line += f" · смотреть матч"
-            else:
-                status_line = "⚫️ Не в матче"
-                if last_seen:
-                    try:
-                        dt = datetime.fromisoformat(last_seen)
-                        diff = int((datetime.now() - dt).total_seconds() / 60)
-                        if diff < 60:
-                            ago = f"{diff} мин. назад"
-                        elif diff < 1440:
-                            ago = f"{diff // 60} ч. назад"
-                        else:
-                            ago = f"{diff // 1440} д. назад"
-                        status_line += f" · последний раз в матче {ago}"
-                    except Exception:
-                        pass
-
-            text += f"{notif_icon} *{f['nickname']}* — {status_line}\n"
-
-        text += f"\n_Уведомления для *{nick}*: {state_text}_"
-        await query.edit_message_text(
-            text, parse_mode="Markdown",
-            reply_markup=build_friends_keyboard(friends)
-        )
-        return
 
     if query.data.startswith("stats:"):
         _, period, nickname = query.data.split(":", 2)
@@ -1213,12 +993,16 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         for i, p in enumerate(sp):
             medal = medals[i] if i < 3 else f"{i+1}."
             text += f"{medal} {format_player_stats(p)}\n    🏅 Счёт: *{p.get('score',0)}*\n\n"
-        kb = [[InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu")]]
+        kb = [[
+            InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu")
+        ]]
         await query.edit_message_text(text, parse_mode="Markdown",
                                       reply_markup=InlineKeyboardMarkup(kb))
 
     elif query.data == "maps_all":
-        kb = [[InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu")]]
+        kb = [[
+            InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu")
+        ]]
         await query.edit_message_text(build_maps_text(players), parse_mode="Markdown",
                                       reply_markup=InlineKeyboardMarkup(kb))
 
@@ -1233,7 +1017,12 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             row.append(InlineKeyboardButton("🎮 Статистика матча", callback_data=f"match_ingame:{match_id}"))
         await query.edit_message_text(
             cached["maps_text"], parse_mode="Markdown",
-            reply_markup=InlineKeyboardMarkup([row, [InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu")]])
+            reply_markup=InlineKeyboardMarkup([
+                row,
+                [
+                    InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu")
+                ]
+            ])
         )
 
     elif query.data.startswith("match_compare:"):
@@ -1247,7 +1036,12 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             row.append(InlineKeyboardButton("🎮 Статистика матча", callback_data=f"match_ingame:{match_id}"))
         await query.edit_message_text(
             cached["compare_text"], parse_mode="Markdown",
-            reply_markup=InlineKeyboardMarkup([row, [InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu")]])
+            reply_markup=InlineKeyboardMarkup([
+                row,
+                [
+                    InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu")
+                ]
+            ])
         )
 
     elif query.data.startswith("match_ingame:"):
@@ -1262,8 +1056,14 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ]
         await query.edit_message_text(
             cached["ingame_text"], parse_mode="Markdown",
-            reply_markup=InlineKeyboardMarkup([row, [InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu")]])
+            reply_markup=InlineKeyboardMarkup([
+                row,
+                [
+                    InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu")
+                ]
+            ])
         )
+
 
 
 # ─── main ──────────────────────────────────────────────────
@@ -1275,9 +1075,6 @@ def main():
     app.add_handler(CommandHandler("start",   start))
     app.add_handler(CommandHandler("help",    start))
     app.add_handler(CommandHandler("add",     add_player))
-    app.add_handler(CommandHandler("addfriend", add_friend))
-    app.add_handler(CommandHandler("friends", list_friends))
-    app.add_handler(CommandHandler("removefriend", remove_friend))
     app.add_handler(CommandHandler("list",    list_players))
     app.add_handler(CommandHandler("stats",   player_stats))
     app.add_handler(CommandHandler("compare", compare_players))
@@ -1294,9 +1091,6 @@ def main():
 
     # Авто-обновление ELO каждые 24 часа
     app.job_queue.run_repeating(auto_refresh_job, interval=86400, first=3600)
-    
-    # Проверка друзей на наличие активного матча (каждые 3 минуты)
-    app.job_queue.run_repeating(friends_status_job, interval=180, first=10)
 
     logger.info("Bot started!")
     app.run_polling(allowed_updates=Update.ALL_TYPES)
